@@ -1,0 +1,8 @@
+.godot/
+export/
+build/
+.DS_Store
+/mapa/cordillera/formas/f_1.glb
+/mapa/cordillera/formas/f_0.glb
+/mapa/cordillera/formas/f_4.glb
+/mapa/cordillera/formas/f_5.glb
