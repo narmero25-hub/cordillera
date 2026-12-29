@@ -1,7 +1,7 @@
 // Hojas, pasto y matas: se mecen con el viento (más arriba, más se mueven; cada mata a su ritmo),
 // dejan pasar la luz del sol por detrás y se ven por las dos caras.
 shader_type spatial;
-render_mode cull_disabled, depth_prepass_alpha;
+render_mode cull_disabled;
 uniform vec4 color : source_color = vec4(1.0);
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool con_tex = true;

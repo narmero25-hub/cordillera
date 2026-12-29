@@ -527,6 +527,9 @@ func _carro() -> void:
 	lbl_sala = Label.new(); lbl_sala.position = Vector2(24, 18); lbl_sala.add_theme_font_size_override("font_size", 20)
 	lbl_sala.add_theme_color_override("font_color", Color(0.98, 0.93, 0.82)); lbl_sala.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7)); lbl_sala.add_theme_constant_override("outline_size", 6)
 	var cls = CanvasLayer.new(); add_child(cls); cls.add_child(lbl_sala)
+	lbl_fps = Label.new(); lbl_fps.position = Vector2(24, 48); lbl_fps.visible = false; lbl_fps.add_theme_font_size_override("font_size", 18)
+	lbl_fps.add_theme_color_override("font_color", Color(0.85, 1.0, 0.8)); lbl_fps.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); lbl_fps.add_theme_constant_override("outline_size", 6)
+	cls.add_child(lbl_fps)
 	if sala_ini.begins_with("crear:"): red.crear(sala_ini.substr(6))
 	elif sala_ini.begins_with("unir:"): red.unir(sala_ini.substr(5))
 	if not prueba or "--menu" in OS.get_cmdline_user_args(): menu.abre()
@@ -654,6 +657,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		vista = (vista + 1) % 4
 		if vista == 0: rumboCam = coche.rumbo()
 	if k == KEY_V or bt == JOY_BUTTON_RIGHT_STICK: centra = true
+	if k == KEY_F: lbl_fps.visible = not lbl_fps.visible
 	if k == KEY_T or bt == JOY_BUTTON_DPAD_UP: avisa(clima.siguiente())
 	if k == KEY_R or bt == JOY_BUTTON_X: _rescata()
 	if k == KEY_N or (not manual and bt == JOY_BUTTON_LEFT_SHOULDER): pon_carro(CARROS.keys()[(CARROS.keys().find(carro_id) + 1) % CARROS.size()])
@@ -679,6 +683,11 @@ func _tecla(a: Array) -> float:
 		if Input.is_key_pressed(x): return 1.0
 	return 0.0
 
+var gas_k = 0.0
+var lbl_fps: Label
+var fps_t = 0.0
+var fps_peor = 0.0
+var freno_k = 0.0
 func _lee_control(dt: float) -> void:
 	var hay = Input.get_connected_joypads().size() > 0
 	var J = func(ax): return Input.get_joy_axis(0, ax) if hay else 0.0
@@ -690,8 +699,13 @@ func _lee_control(dt: float) -> void:
 	gk += clamp(g - gk, -dt * vel, dt * vel)
 	var x = zm(J.call(JOY_AXIS_LEFT_X))
 	control.giro = clamp(gk + sign(x) * pow(abs(x), 1.5), -1.0, 1.0)
-	control.gas = max(_tecla([KEY_W, KEY_UP]), J.call(JOY_AXIS_TRIGGER_RIGHT))
-	control.freno = max(_tecla([KEY_S, KEY_DOWN]), J.call(JOY_AXIS_TRIGGER_LEFT))
+	# Teclado: el acelerador y el freno se pisan en un instante corto en vez de saltar de 0 a 1,
+	# y se sueltan más rápido. Así el carro no da tirones al arrancar ni al frenar.
+	var tg = _tecla([KEY_W, KEY_UP]); var tf = _tecla([KEY_S, KEY_DOWN])
+	gas_k += clamp(tg - gas_k, -dt * 9.0, dt * 4.5)
+	freno_k += clamp(tf - freno_k, -dt * 10.0, dt * 6.0)
+	control.gas = max(gas_k, J.call(JOY_AXIS_TRIGGER_RIGHT))
+	control.freno = max(freno_k, J.call(JOY_AXIS_TRIGGER_LEFT))
 	control.mano = Input.is_key_pressed(KEY_SPACE) or B.call(JOY_BUTTON_A)
 	control.turbo = Input.is_key_pressed(KEY_SHIFT) or B.call(JOY_BUTTON_B)
 	control.ayuda = coche.modo == "carretera"
@@ -836,6 +850,12 @@ func _sigue_carga() -> void:
 
 func _process(dt: float) -> void:
 	var tp0 = Time.get_ticks_usec()
+	if lbl_fps and lbl_fps.visible:
+		# Contador (tecla F): cuadros por segundo, el peor cuadro del último medio segundo y cuántos dibujos hace la tarjeta.
+		fps_peor = max(fps_peor, dt); fps_t += dt
+		if fps_t > 0.5:
+			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad]]
+			fps_t = 0.0; fps_peor = 0.0
 	_sigue_carga()
 	_pide_alrededor()
 	var t0 = Time.get_ticks_usec()
