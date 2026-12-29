@@ -23,8 +23,8 @@ var huyen = 0
 func arranca(mapa: Node, traf: Trafico, material: ShaderMaterial) -> void:
 	M = mapa; T = traf; mat = material
 	meta = JSON.parse_string(FileAccess.get_file_as_string("res://seres/seres.json"))
-	for k in meta.animales: ResourceLoader.load_threaded_request("res://seres/%s.glb" % k)
-	for i in meta.ciclas.size(): ResourceLoader.load_threaded_request("res://seres/cicla%d.glb" % i)
+	for k in meta.animales: M.pide_carga("res://seres/%s.glb" % k)
+	for i in meta.ciclas.size(): M.pide_carga("res://seres/cicla%d.glb" % i)
 
 func _mallas(ruta: String) -> Dictionary:
 	if ResourceLoader.load_threaded_get_status(ruta) != ResourceLoader.THREAD_LOAD_LOADED: return {}

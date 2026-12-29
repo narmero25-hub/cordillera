@@ -32,7 +32,7 @@ func arranca(mapa: Node, base: String) -> void:
 	segs = j.segs; cruces = j.cruces; TIPOS = j.tipos
 	motor_capas = JSON.parse_string(FileAccess.get_file_as_string("res://son/motor.json"))
 	for f in FLOTA:
-		if not pedidos.has(f[0]): pedidos[f[0]] = true; ResourceLoader.load_threaded_request("res://carros/%s.glb" % f[0])
+		if not pedidos.has(f[0]): pedidos[f[0]] = true; M.pide_carga("res://carros/%s.glb" % f[0])
 
 func _t(i: int) -> String:
 	return TIPOS[tipo[clamp(i, 0, N - 1)]]

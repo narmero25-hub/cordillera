@@ -36,7 +36,7 @@ func _telas() -> void:
 func arranca(mapa: Node, traf: Trafico) -> void:
 	M = mapa; T = traf
 	_telas()
-	for i in 23: ResourceLoader.load_threaded_request("res://gente/g%d.glb" % i)
+	for i in 23: M.pide_carga("res://gente/g%d.glb" % i)
 
 func _escena(r: int) -> PackedScene:
 	if escenas.has(r): return escenas[r]

@@ -194,7 +194,8 @@ func vestida(gi: int, ci: int, espejo: bool = false) -> Array:
 	if mesh != null:
 		var ms: Array = MAP.combos[ci]
 		# La calzada vieja (asfalto pintado por el juego viejo) la reemplaza asfalto.gd.
-		if ms.all(func(q): return int(MAP.mats[int(q)].get("ca", 0)) == 1): combos[k] = r; return r
+		# La marca "ca" del horneado no es fiable (en Desierto marcó todo); la calzada es siempre el material 0.
+		if ms.all(func(q): return int(q) == 0): combos[k] = r; return r
 		if mesh.get_surface_count() <= 1 or ms.size() <= 1: r = [mesh, _volteado(material(int(ms[0])), espejo)]
 		else:
 			var copia: Mesh = mesh.duplicate()
@@ -473,6 +474,12 @@ func _carro() -> void:
 		if a.begins_with("--calidad="): calidad_ini = int(a.substr(10))
 		if a.begins_with("--sala="): sala_ini = a.substr(7)
 		if a == "--regalo": regalo_prueba = true; fotos = [40.0, 53.5, 57.0, 60.5]
+	# El carro propio se carga antes de pedir los modelos del tráfico, la gente y los animales en otros hilos:
+	# si los hilos de carga están todos ocupados y este hilo espera un modelo, Godot se puede trabar.
+	var aj0 = Menu.lee()
+	var id0 = carro_id
+	if not prueba and aj0.has("carro") and CARROS.has(aj0.carro): id0 = aj0.carro
+	if ResourceLoader.exists("res://carros/%s.glb" % id0): modelos_pre[id0] = load("res://carros/%s.glb" % id0)
 	trafico.arranca(self, BASE)
 	asfalto = Asfalto.new(); add_child(asfalto); asfalto.arma(self, trafico.tipo)
 	gente = Gente.new(); add_child(gente); gente.arranca(self, trafico)
@@ -550,6 +557,7 @@ var sol_luz: DirectionalLight3D
 var circ_traf: Array = []
 var grabador: AudioEffectRecord
 var carro_id = "arriero"
+var modelos_pre = {}
 var vista = 0
 var rumboCam = 0.0
 var giroCam = 0.0
@@ -571,7 +579,11 @@ func pon_carro(id: String) -> void:
 	if not CARROS.has(id) or not ResourceLoader.exists("res://carros/%s.glb" % id): return
 	carro_id = id
 	if modelo: modelo.queue_free()
-	modelo = load("res://carros/%s.glb" % id).instantiate()
+	# Si el tráfico ya pidió este modelo en otro hilo, se espera ese pedido: cargarlo dos veces a la vez
+	# traba Godot en equipos con pocos núcleos (los 4 hilos de carga quedan esperándose entre sí).
+	var ruta = "res://carros/%s.glb" % id
+	var ps: PackedScene = modelos_pre[id] if modelos_pre.has(id) else (ResourceLoader.load_threaded_get(ruta) if ResourceLoader.load_threaded_get_status(ruta) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else load(ruta))
+	modelo = ps.instantiate()
 	for l in modelo.find_children("*", "Light3D", true, false): l.free()
 	add_child(modelo)
 	ruedas = []
@@ -781,8 +793,22 @@ func avisa(txt: String) -> void:
 	aviso_lbl.text = txt; aviso_lbl.visible = true; aviso_t = 2.5
 	aviso_lbl.position.x = get_viewport().get_visible_rect().size.x * 0.5 - aviso_lbl.get_minimum_size().x * 0.5
 
+# Modelos que se cargan en otro hilo (tráfico, gente, animales): de a uno. Pedirlos todos a la vez traba Godot
+# en equipos con pocos núcleos (los hilos de carga se quedan esperándose y el suelo nunca llega).
+var cola_carga: Array = []
+var cargando = ""
+func pide_carga(ruta: String) -> void:
+	if ruta != cargando and not ruta in cola_carga: cola_carga.append(ruta)
+func _sigue_carga() -> void:
+	if cargando != "" and ResourceLoader.load_threaded_get_status(cargando) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return
+	cargando = ""
+	while cola_carga.size() and cargando == "":
+		var r = cola_carga.pop_front()
+		if ResourceLoader.load_threaded_request(r) == OK: cargando = r
+
 func _process(dt: float) -> void:
 	var tp0 = Time.get_ticks_usec()
+	_sigue_carga()
 	_pide_alrededor()
 	var t0 = Time.get_ticks_usec()
 	while listos.size() and Time.get_ticks_usec() - t0 < 4000: _arma_uno()
