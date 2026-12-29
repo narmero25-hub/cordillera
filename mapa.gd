@@ -373,7 +373,7 @@ func _arma_uno() -> void:
 				var mmi = MultiMeshInstance3D.new(); mmi.multimesh = mm
 				gi = mmi
 			if v[1] != null: gi.material_override = v[1]
-			gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k
+			gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k * auto_k
 			gi.visibility_range_end_margin = 30.0
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			if tam < sombra_min: gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -558,6 +558,29 @@ var lbl_sala: Label
 var pito = false
 var foto_traf = false
 var vis_k = 1.0
+# Distancia de dibujo automática: si el juego no llega a 60 fps, se acorta un poco lo que se dibuja a lo lejos
+# (de a 8 %, hasta 55 %); si va sobrado un buen rato, se vuelve a alargar. Así no hay que bajar la calidad a mano.
+var auto_k = 1.0
+var auto_t = 0.0
+var auto_n = 0
+var auto_bien = 0.0
+func _auto_distancia(dt: float) -> void:
+	if prueba or esperando: return
+	auto_t += dt; auto_n += 1
+	if auto_t < 2.0: return
+	var fps = auto_n / auto_t
+	auto_t = 0.0; auto_n = 0
+	var k = auto_k
+	if fps < 57.5: k = max(0.55, auto_k * 0.92); auto_bien = 0.0
+	elif fps > 59.5:
+		auto_bien += 2.0
+		if auto_bien >= 20.0: k = min(1.0, auto_k * 1.05); auto_bien = 0.0
+	if abs(k - auto_k) > 0.001:
+		auto_k = k
+		for c in cosas:
+			for gi in cosas[c].get_children():
+				if gi is GeometryInstance3D:
+					gi.visibility_range_end = clamp(gi.get_aabb().size.length() * 70.0, 150.0, 1800.0) * vis_k * auto_k
 var sombra_min = 4.0
 var calidad = 0
 const CALIDADES = ["Alta", "Media", "Baja"]
@@ -576,7 +599,7 @@ func pon_calidad(n: int) -> void:
 		for gi in cosas[k].get_children():
 			if gi is GeometryInstance3D:
 				var tam = gi.get_aabb().size.length()
-				gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k
+				gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k * auto_k
 				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tam < sombra_min else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 var foto_gente = false
 var foto_red = false
@@ -850,11 +873,12 @@ func _sigue_carga() -> void:
 
 func _process(dt: float) -> void:
 	var tp0 = Time.get_ticks_usec()
+	_auto_distancia(dt)
 	if lbl_fps and lbl_fps.visible:
 		# Contador (tecla F): cuadros por segundo, el peor cuadro del último medio segundo y cuántos dibujos hace la tarjeta.
 		fps_peor = max(fps_peor, dt); fps_t += dt
 		if fps_t > 0.5:
-			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad]]
+			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s | distancia %d%%" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad], int(auto_k * 100.0)]
 			fps_t = 0.0; fps_peor = 0.0
 	_sigue_carga()
 	_pide_alrededor()
