@@ -1,6 +1,6 @@
 # Vías pavimentadas: se arman en pedazos de unos 300 m a partir del trazado (tipo de tramo de cada punto).
 # Los tramos de tierra los pinta el suelo; aquí solo va lo que en el juego viejo era asfalto.
-class_name Asfalto
+# Se carga con preload desde mapa.gd (sin class_name: así no depende de la lista de clases de Godot).
 extends Node3D
 
 const ASF = [0, 1, 2, 3, 6]   # autopista, calle, rápida, puerto, cruce

@@ -544,6 +544,7 @@ var menu: Menu
 var gente: Gente
 var red: Red
 var vida: Vida
+const Asfalto = preload("res://asfalto.gd")
 var asfalto: Asfalto
 var sorpresa: Sorpresa
 var regalo_prueba = false
