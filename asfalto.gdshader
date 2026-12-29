@@ -9,6 +9,7 @@ uniform sampler2D agr_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_
 uniform sampler2D rem_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ruido : filter_linear_mipmap, repeat_enable;
 uniform float lluvia = 0.0;
+#include "res://huecos.gdshaderinc"
 varying vec3 wp; varying float auto;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; auto = COLOR.r; }
 void fragment() {
@@ -38,7 +39,14 @@ void fragment() {
 	c = mix(c, vec3(0.78), bl * gasta * 0.88);
 	float borde = auto > 0.5 ? smoothstep(8.3, 8.9, l) : smoothstep(3.5, 3.95, l + (a2.g - 0.5) * 0.9);
 	c = mix(c, c * vec3(1.15, 0.95, 0.7), borde * 0.6);
+	// huecos (no en la autopista): asfalto roto, oscuro y con agua cuando llueve
+	vec4 hc = hueco_casilla(wp.xz); vec2 pend; float hu = 0.0;
+	if (auto < 0.5 && hc.w < 0.16 && l < 3.2) hu = hueco_forma(wp.xz, hc, pend);
+	float roto = smoothstep(0.0, 0.12, hu);
+	c = mix(c, texture(rem_c, uv * 1.7).rgb * 0.5, roto); nn = mix(nn, normalize(vec3(0.5 - pend.x * 0.3, 0.5 - pend.y * 0.3, 1.0)), roto);
+	float charco_h = smoothstep(0.5, 0.75, hu) * clamp(lluvia * 1.5 + 0.1, 0.0, 1.0);
 	float charco = lluvia * smoothstep(0.50, 0.66, a1.g * 0.55 + a2.r * 0.25 + huella * 0.22 + 0.10);
+	charco = max(charco, charco_h);
 	c *= 1.0 - 0.45 * lluvia; c = mix(c, vec3(0.085, 0.095, 0.108), charco * 0.85);
 	ALBEDO = c;
 	ROUGHNESS = mix(mix(0.82 + 0.12 * a2.b, 0.34, lluvia * 0.85), 0.045, charco);

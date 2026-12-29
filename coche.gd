@@ -287,7 +287,7 @@ func paso(h: float, c: Dictionary) -> void:
 	# altura de cada rueda
 	for k in R:
 		var a = x0 * float(k.x) - z0 * float(k.z)
-		var alt: float = mundo.altura(p.x + a.x, p.z + a.z)
+		var alt: float = mundo.altura(p.x + a.x, p.z + a.z) + mundo.hueco(p.x + a.x, p.z + a.z, k.piso.tipo)
 		if k.piso.blando: alt -= float(k.hun) * (0.12 + 0.26 * float(k.piso.hondo))
 		var d: float = (p.y + a.y - alt) / max(0.3, y0.y)
 		k.alt = alt

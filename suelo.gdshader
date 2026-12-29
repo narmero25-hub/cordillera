@@ -18,6 +18,7 @@ uniform sampler2D barro_c : source_color, filter_linear_mipmap_anisotropic, repe
 uniform sampler2D barro_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D trocha_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D trocha_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+#include "res://huecos.gdshaderinc"
 varying vec3 wp; varying vec3 wn;
 float h(ivec2 c) { c = clamp(c, ivec2(0), ivec2(n - 1)); return texelFetch(alto, c, 0).r; }
 void vertex() {
@@ -82,9 +83,22 @@ void fragment() {
 	c = mix(c, tierra, wr * borde); nn = mix(nn, mix(tn, vec3(0.5, 0.5, 1.0), huella * 0.6), wr * borde); ro = mix(ro, rot, wr * borde);
 	// matas del lomo del medio
 	c = mix(c, sam(pasto_c, uv * 1.3, k).rgb * 0.9, lomo * wr); nn = mix(nn, sam(pasto_n, uv * 1.3, k).rgb, lomo * wr);
+	// huecos de la trocha (los mismos que siente la suspensión): tierra oscura y húmeda, borde de tierra suelta, agua si llueve
+	vec4 hc = hueco_casilla(wp.xz); vec2 pend; float hu = 0.0;
+	if (hc.w < 0.85) {
+		vec2 lcc = hc.xy - (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xz;
+		float dvc = texture(dvia, ((lcc + R) / P + 0.5) / float(n)).r; if (dv8) dvc = dvc * 255.0 / 8.0 - 5.0;
+		if (dvc < -(hc.z + 0.3)) hu = hueco_forma(wp.xz, hc, pend);
+	}
+	float filo = smoothstep(0.0, 0.15, hu) * (1.0 - smoothstep(0.15, 0.45, hu));
+	c = mix(c, c * 0.4, smoothstep(0.05, 0.6, hu)); c = mix(c, c * 1.25, filo * 0.6);
+	nn = mix(nn, normalize(vec3(0.5 - pend.x * 0.35, 0.5 - pend.y * 0.35, 1.0)), smoothstep(0.0, 0.2, hu));
+	ro = mix(ro, 0.55, smoothstep(0.3, 0.9, hu));
+	float charco_h = smoothstep(0.55, 0.75, hu) * clamp(lluvia * 1.5 + 0.15 - seco, 0.0, 1.0);
 	// charcos: en las huellas y las hondonadas; crecen con la lluvia; en el desierto casi nunca
 	float agua = huella * wr * 0.55 + wb * 0.5;
 	float charco = smoothstep(0.86, 0.96, agua * (0.5 + r2 * 0.6) + lluvia * 0.35 - seco * 0.5) * (1.0 - wk) * (1.0 - smoothstep(1.0, 4.0, dv));
+	charco = max(charco, charco_h);
 	c *= 1.0 - charco * 0.45; ro = mix(ro, 0.05, charco);
 	// la lluvia moja todo un poco
 	c *= 1.0 - lluvia * 0.25 * (1.0 - seco * 0.5); ro = mix(ro, ro * 0.55, lluvia);

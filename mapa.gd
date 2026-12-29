@@ -40,6 +40,7 @@ var t = 0.0
 var cuadros: Array = []
 var fotos = [4.0, 10.0, 20.0, 30.0]
 var foto_via = false
+var foto_bajos = false
 var cursor = 0
 var arranque = 0
 
@@ -250,6 +251,57 @@ func _prepara_suelo() -> void:
 		tex_suelo[k + "_c"] = load("res://tex/%s-Diffuse.jpg" % tx[k])
 		tex_suelo[k + "_n"] = load("res://tex/%s-nor_gl.jpg" % tx[k])
 
+# ---------- huecos ----------
+# Los huecos de la vía están en el mismo sitio para la física (aquí) y para el dibujo (suelo.gdshader y asfalto.gdshader):
+# una casilla de 6 m tiene a lo sumo un hueco, y el número de la casilla decide si hay, dónde, qué tan ancho y qué tan hondo.
+# En la tierra sólo cuentan los que quedan dentro de la trocha; en el asfalto, los de calles y carreteras (no la autopista).
+const CASILLA = 6.0
+const M32 = 0xffffffff
+var huecos := {}
+var pisadas_hueco = 0
+func _num(ix: int, iz: int) -> int:
+	var h = ((ix * 73856093) & M32) ^ ((iz * 19349663) & M32)
+	h = (h * 1103515245 + 12345) & M32
+	h ^= h >> 16
+	h = (h * 73244475) & M32
+	h ^= h >> 13
+	return h
+func _via_en(x: float, z: float) -> float:
+	var k = Vector2i(int(floor((x - X0) / L)), int(floor((z - Z0) / L)))
+	var s = suelos.get(k)
+	if s == null or s.via == null: return 99.0
+	var i: int = clamp(int(round((x - X0 - k.x * L) / 2.0)), 0, N - 1); var j: int = clamp(int(round((z - Z0 - k.y * L) / 2.0)), 0, N - 1)
+	return s.via[j * N + i] / 8.0 - 5.0
+func hueco(x: float, z: float, tipo: String) -> float:
+	var asf = tipo == "asfalto"
+	if not asf and tipo != "tierra": return 0.0
+	var ix = int(floor(x / CASILLA)); var iz = int(floor(z / CASILLA))
+	var clave = Vector3i(ix, iz, 1 if asf else 0)
+	var hc = huecos.get(clave)
+	if hc == null:
+		var h = _num(ix, iz)
+		var f1 = (h & 255) / 255.0; var f2 = ((h >> 8) & 255) / 255.0; var f3 = ((h >> 16) & 255) / 255.0; var f4 = ((h >> 24) & 255) / 255.0
+		hc = []
+		var cx = (ix + 0.15 + 0.7 * f2) * CASILLA; var cz = (iz + 0.15 + 0.7 * f3) * CASILLA
+		var r = 0.35 + 0.4 * f4
+		if asf:
+			if f1 < 0.16:
+				var c = cerca(cx, cz)
+				if c[0] >= 0 and trafico.tipo[c[0]] != 0:
+					var hv = via[c[0] * 6 + 3]
+					var lat = abs((cx - via[c[0] * 6]) * cos(hv) + (cz - via[c[0] * 6 + 2]) * sin(hv))
+					if lat < 3.2 - r: hc = [cx, cz, r, r * 0.1]
+		elif f1 < 0.85:
+			var dv = _via_en(cx, cz)
+			if dv < 90.0 and dv < -(r + 0.3): hc = [cx, cz, r, r * 0.22]
+			elif dv >= 90.0: return 0.0   # el suelo de ahí todavía no llegó: se vuelve a mirar después
+		huecos[clave] = hc
+	if hc.is_empty(): return 0.0
+	var q = (Vector2(x - hc[0], z - hc[1]).length_squared()) / (hc[2] * hc[2])
+	if q >= 1.0: return 0.0
+	if prueba: pisadas_hueco += 1
+	return -hc[3] * (1.0 - q) * (1.0 - q)
+
 func altura(x: float, z: float) -> float:
 	var k = Vector2i(int(floor((x - X0) / L)), int(floor((z - Z0) / L)))
 	if not suelos.has(k): return -1e9
@@ -294,6 +346,7 @@ func _lee(k: Vector2i, con_suelo: bool, con_cosas: bool, lod: int) -> void:
 			r.alto = bytes.slice(0, N * N * 4).to_float32_array()
 			r.img_alto = Image.create_from_data(N, N, false, Image.FORMAT_RF, bytes.slice(0, N * N * 4))
 			r.img_via = Image.create_from_data(N, N, false, Image.FORMAT_R8, bytes.slice(N * N * 4, N * N * 5))
+			r.via = bytes.slice(N * N * 4, N * N * 5)
 			var fp = BASE + "piso/p_%d_%d.bin" % [k.x, k.y]
 			if lod == 0 and FileAccess.file_exists(fp): r.piso = FileAccess.get_file_as_bytes(fp)
 	if con_cosas:
@@ -350,7 +403,7 @@ func _arma_uno() -> void:
 		if r.lod != 0: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if "suelo" in sin_fx: nodo.visible = false
 		nodo.add_child(mi)
-		suelos[k] = {"nodo": nodo, "alto": r.alto, "lod": r.lod, "piso": r.get("piso")}
+		suelos[k] = {"nodo": nodo, "alto": r.alto, "lod": r.lod, "piso": r.get("piso"), "via": r.get("via")}
 	if r.has("cosas"):
 		var nodo = Node3D.new(); add_child(nodo)
 		if "cosas" in sin_fx: nodo.visible = false
@@ -373,10 +426,9 @@ func _arma_uno() -> void:
 				var mmi = MultiMeshInstance3D.new(); mmi.multimesh = mm
 				gi = mmi
 			if v[1] != null: gi.material_override = v[1]
-			gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k * auto_k
 			gi.visibility_range_end_margin = 30.0
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-			if tam < sombra_min: gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_ajusta_gi(gi, tam)
 			nodo.add_child(gi)
 		cosas[k] = nodo
 
@@ -558,9 +610,14 @@ var lbl_sala: Label
 var pito = false
 var foto_traf = false
 var vis_k = 1.0
-# Distancia de dibujo automática: si el juego no llega a 60 fps, se acorta un poco lo que se dibuja a lo lejos
-# (de a 8 %, hasta 55 %); si va sobrado un buen rato, se vuelve a alargar. Así no hay que bajar la calidad a mano.
+# Ajuste automático: si el juego no llega a 60 fps, baja de a 10 % (hasta 50 %) las sombras y un poco la distancia;
+# si va sobrado un buen rato, lo vuelve a subir. Así no hay que bajar la calidad a mano.
 var auto_k = 1.0
+# Distancia a la que aparece cada cosa y si da sombra. Lo pequeño aparece desde 220 m para que no "brote" al llegar.
+# Cuando faltan fps se recortan primero las sombras (más cosas sin sombra y sombra más corta) y la distancia casi nada.
+func _ajusta_gi(gi: GeometryInstance3D, tam: float) -> void:
+	gi.visibility_range_end = clamp(tam * 70.0, 220.0, 1800.0) * vis_k * max(0.85, auto_k)
+	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tam < sombra_min / auto_k else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 var auto_t = 0.0
 var auto_n = 0
 var auto_bien = 0.0
@@ -571,7 +628,7 @@ func _auto_distancia(dt: float) -> void:
 	var fps = auto_n / auto_t
 	auto_t = 0.0; auto_n = 0
 	var k = auto_k
-	if fps < 57.5: k = max(0.55, auto_k * 0.92); auto_bien = 0.0
+	if fps < 57.5: k = max(0.5, auto_k * 0.9); auto_bien = 0.0
 	elif fps > 59.5:
 		auto_bien += 2.0
 		if auto_bien >= 20.0: k = min(1.0, auto_k * 1.05); auto_bien = 0.0
@@ -579,8 +636,8 @@ func _auto_distancia(dt: float) -> void:
 		auto_k = k
 		for c in cosas:
 			for gi in cosas[c].get_children():
-				if gi is GeometryInstance3D:
-					gi.visibility_range_end = clamp(gi.get_aabb().size.length() * 70.0, 150.0, 1800.0) * vis_k * auto_k
+				if gi is GeometryInstance3D: _ajusta_gi(gi, gi.get_aabb().size.length())
+		sol_luz.directional_shadow_max_distance = [130.0, 70.0, 50.0][calidad] * max(0.6, auto_k)
 var sombra_min = 4.0
 var calidad = 0
 const CALIDADES = ["Alta", "Media", "Baja"]
@@ -599,8 +656,7 @@ func pon_calidad(n: int) -> void:
 		for gi in cosas[k].get_children():
 			if gi is GeometryInstance3D:
 				var tam = gi.get_aabb().size.length()
-				gi.visibility_range_end = clamp(tam * 70.0, 150.0, 1800.0) * vis_k * auto_k
-				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tam < sombra_min else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				_ajusta_gi(gi, tam)
 var foto_gente = false
 var foto_red = false
 var hora_ini = ""
@@ -612,6 +668,8 @@ var circ_traf: Array = []
 var grabador: AudioEffectRecord
 var carro_id = "arriero"
 var modelos_pre = {}
+const Bajos = preload("res://bajos.gd")
+var bajos: Node3D
 var vista = 0
 var rumboCam = 0.0
 var giroCam = 0.0
@@ -644,6 +702,7 @@ func pon_carro(id: String) -> void:
 	for i in 4:
 		var r: Node3D = modelo.find_child("rueda%d" % i, true, false)
 		ruedas.append([r, r.get_child(0) if r and r.get_child_count() else null])
+	bajos = Bajos.new(); modelo.add_child(bajos); bajos.arma(CARROS[id])
 	var viejo = coche
 	coche = Coche.new(CARROS[id], self)
 	if viejo:
@@ -758,6 +817,11 @@ func _posa() -> void:
 		r.position = Vector3(w.x, cdm + float(w.y), w.z)
 		r.rotation = Vector3(0, -coche.dir if i < 2 else 0.0, 0)
 		if ruedas[i][1]: ruedas[i][1].rotation.x = -float(w.giro)
+	if bajos:
+		var pos = []
+		for i in 4:
+			var w: Dictionary = coche.R[i]; pos.append(Vector3(w.x, cdm + float(w.y), w.z))
+		bajos.paso(pos)
 
 func _ola(k: float) -> float:
 	return sin(t_cam * 17.3 + k) * 0.45 + sin(t_cam * 29.1 + k * 2.3) * 0.33 + sin(t_cam * 47.7 + k * 4.1) * 0.22
@@ -836,16 +900,12 @@ func _camara(dt: float) -> void:
 	cam.rotate_object_local(Vector3(0, 1, 0), _ola(5.0) * te * 0.8)
 
 # ---------- velocímetro ----------
-var tab: Label
+const Hud = preload("res://hud.gd")
+var hud: Control
 func _tablero() -> void:
-	if tab == null:
-		tab = Label.new(); var cl = CanvasLayer.new(); add_child(cl); cl.add_child(tab)
-		tab.add_theme_font_size_override("font_size", 26); tab.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85)); tab.add_theme_constant_override("outline_size", 7)
-		tab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var r = get_viewport().get_visible_rect().size
-	tab.position = Vector2(r.x - 260, r.y - 120); tab.size = Vector2(230, 100)
-	var m = "R" if coche.marcha < 0 else ("N" if coche.marcha == 0 else str(coche.marcha))
-	tab.text = "%d km/h\n%s  %d rpm%s" % [int(abs(coche.velocidad()) * 3.6), m, int(coche.rpm / 50) * 50, "  BAJO" if coche.bajo else ""]
+	if hud == null:
+		var cl = CanvasLayer.new(); add_child(cl)
+		hud = Hud.new(); hud.M = self; cl.add_child(hud)
 
 # ---------- avisos en pantalla ----------
 var aviso_lbl: Label
@@ -853,7 +913,10 @@ var aviso_t = 0.0
 func avisa(txt: String) -> void:
 	if aviso_lbl == null:
 		aviso_lbl = Label.new(); var cl = CanvasLayer.new(); add_child(cl); cl.add_child(aviso_lbl)
-		aviso_lbl.add_theme_font_size_override("font_size", 30); aviso_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); aviso_lbl.add_theme_constant_override("outline_size", 8)
+		aviso_lbl.add_theme_font_size_override("font_size", 24); aviso_lbl.add_theme_color_override("font_color", Color(0.98, 0.96, 0.9))
+		var pild = StyleBoxFlat.new(); pild.bg_color = Color(0.04, 0.05, 0.05, 0.7); pild.set_corner_radius_all(20)
+		pild.content_margin_left = 22; pild.content_margin_right = 22; pild.content_margin_top = 8; pild.content_margin_bottom = 8
+		aviso_lbl.add_theme_stylebox_override("normal", pild)
 		aviso_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP); aviso_lbl.position.y = 60
 	aviso_lbl.text = txt; aviso_lbl.visible = true; aviso_t = 2.5
 	aviso_lbl.position.x = get_viewport().get_visible_rect().size.x * 0.5 - aviso_lbl.get_minimum_size().x * 0.5
@@ -878,7 +941,7 @@ func _process(dt: float) -> void:
 		# Contador (tecla F): cuadros por segundo, el peor cuadro del último medio segundo y cuántos dibujos hace la tarjeta.
 		fps_peor = max(fps_peor, dt); fps_t += dt
 		if fps_t > 0.5:
-			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s | distancia %d%%" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad], int(auto_k * 100.0)]
+			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s | ajuste %d%%" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad], int(auto_k * 100.0)]
 			fps_t = 0.0; fps_peor = 0.0
 	_sigue_carga()
 	_pide_alrededor()
@@ -989,6 +1052,15 @@ func _process(dt: float) -> void:
 			cam.global_position = c + Vector3(5.5, 2.6, 5.5); cam.look_at(c + Vector3(0, 1, 0))
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_jpg("%s/otro.jpg" % salida, 0.9)
+	if t > 6.0 and not foto_bajos:
+		# el carro visto desde abajo, de lado: para ver chasis, ejes, amortiguadores y escape
+		foto_bajos = true
+		var r0 = coche.rumbo(); var lado = Vector3(cos(r0), 0, -sin(r0)); var fw0 = Vector3(-sin(r0), 0, -cos(r0))
+		var a0 = coche.p - lado * 2.6 + fw0 * 0.6
+		cam.global_position = Vector3(a0.x, altura(a0.x, a0.z) + 0.12, a0.z)
+		cam.look_at(Vector3(coche.p.x, altura(coche.p.x, coche.p.z) + 0.35, coche.p.z))
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_jpg("%s/bajos.jpg" % salida, 0.9)
 	if t > 8.0 and not foto_via:
 		# la carretera de cerca, delante del carro y sin él: para juzgar huellas, barro, líneas y charcos
 		foto_via = true
@@ -1002,6 +1074,7 @@ func _process(dt: float) -> void:
 		fotos.pop_front(); get_viewport().get_texture().get_image().save_jpg("%s/mapa_%d.jpg" % [salida, int(t)], 0.9)
 	if t > dur:
 		cuadros.sort()
+		print("huecos: casillas vistas ", huecos.size(), " | con hueco ", huecos.values().filter(func(x): return not x.is_empty()).size(), " | pasos de rueda dentro de un hueco ", pisadas_hueco)
 		print("cuadros ", cuadros.size(), " | mediana ", snappedf(cuadros[cuadros.size() / 2], 0.1), " ms | peor1% ", snappedf(cuadros[int(cuadros.size() * 0.99)], 0.1), " | max ", snappedf(cuadros[-1], 0.1), " | largos ", cuadros.filter(func(x): return x > 33.0).size(), " | fps ", snappedf(cuadros.size() / (dur - 3.0), 1))
 		print("arma ms ", snappedf(ms_arma / max(1, cuadros.size() + 180), 0.01), " | process total ", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, " ms | gpu ", RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()), " | cpu render ", RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()))
 		print("física ms por cuadro ", snappedf(ms_fisica / max(1, cuadros.size() + 180), 0.01), " | velocidad final ", snappedf(coche.velocidad() * 3.6, 1), " km/h | marcha ", coche.marcha, " | rpm ", int(coche.rpm), " | modo ", coche.modo)
