@@ -39,6 +39,7 @@ var dur = 33.0
 var t = 0.0
 var cuadros: Array = []
 var fotos = [4.0, 10.0, 20.0, 30.0]
+var foto_via = false
 var cursor = 0
 var arranque = 0
 
@@ -133,6 +134,16 @@ func textura(nombre: String) -> Texture2D:
 	texs[nombre] = r
 	return r
 
+var aguas: Array = []
+var hojas: Array = []
+var _ruido_agua: NoiseTexture2D
+func ruido_agua() -> NoiseTexture2D:
+	if _ruido_agua == null:
+		_ruido_agua = NoiseTexture2D.new(); _ruido_agua.seamless = true; _ruido_agua.generate_mipmaps = true
+		_ruido_agua.width = 512; _ruido_agua.height = 512
+		var f = FastNoiseLite.new(); f.frequency = 0.02; f.fractal_octaves = 4; _ruido_agua.noise = f
+	return _ruido_agua
+
 func material(i: int) -> Material:
 	if mats.has(i): return mats[i]
 	var d: Dictionary = MAP.mats[i]
@@ -168,10 +179,25 @@ func material(i: int) -> Material:
 		if d.nmap != null:
 			var tn = textura(d.nmap)
 			if tn: m.normal_enabled = true; m.normal_texture = tn; m.normal_scale = 1.5
+	if float(d.at) > 0.0 and d.map != null and not d.sh:
+		# hojas, pasto y matas: sombreado propio con viento y luz que las atraviesa (hojas.gdshader)
+		var h = ShaderMaterial.new(); h.shader = load("res://hojas.gdshader")
+		var tx = textura(d.map)
+		h.set_shader_parameter("tex", tx); h.set_shader_parameter("con_tex", tx != null)
+		h.set_shader_parameter("color", Color(c[0], c[1], c[2], float(d.op)))
+		h.set_shader_parameter("corte", float(d.at)); h.set_shader_parameter("rugoso", float(d.ro))
+		if d.rep != null: h.set_shader_parameter("uv_esc", Vector2(d.rep[0], d.rep[1])); h.set_shader_parameter("uv_off", Vector2(d.rep[2], d.rep[3]))
+		if d.nmap != null:
+			var tn = textura(d.nmap)
+			if tn: h.set_shader_parameter("tex_n", tn); h.set_shader_parameter("con_n", true)
+		mats[i] = h; hojas.append(h)
+		return h
 	if d.sh:
-		# agua y otros sombreados propios del juego: por ahora agua sencilla
-		m.albedo_color = Color(0.16, 0.24, 0.22, 0.82); m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.roughness = 0.04; m.metallic = 0.3
+		# agua: sombreado propio con olas, hondura y espuma (agua.gdshader)
+		var w = ShaderMaterial.new(); w.shader = load("res://agua.gdshader")
+		w.set_shader_parameter("ruido", ruido_agua())
+		mats[i] = w; aguas.append(w)
+		return w
 	if d.tm > 0.0: m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; m.albedo_color.a = 0.35; m.roughness = 0.05
 	mats[i] = m
 	return m
@@ -311,6 +337,7 @@ func _arma_uno() -> void:
 		m.set_shader_parameter("alto", ImageTexture.create_from_image(r.img_alto))
 		m.set_shader_parameter("dvia", ImageTexture.create_from_image(r.img_via))
 		m.set_shader_parameter("dv8", true)
+		m.set_shader_parameter("ruta", ["cordillera", "trocha", "paramo", "desierto", "pista"].find(RUTA))
 		m.set_shader_parameter("ruido", ruido)
 		m.set_shader_parameter("R", L * 0.5); m.set_shader_parameter("P", 2.0); m.set_shader_parameter("n", N)
 		for q in tex_suelo: m.set_shader_parameter(q, tex_suelo[q])
@@ -825,7 +852,7 @@ func _process(dt: float) -> void:
 	if menu and menu.abierto: control.gas = 0.0; control.freno = 0.0; control.giro = 0.0; control.mano = true; control.turbo = false
 	pito = not (menu and menu.abierto) and (Input.is_key_pressed(KEY_H) or (Input.get_connected_joypads().size() > 0 and Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_STICK)))
 	son.pita(carro_id, pito)
-	trafico.paso(dt, coche)
+	if not "trafico" in sin_fx: trafico.paso(dt, coche)
 	if not "gente" in sin_fx: gente.paso(dt, coche, pito)
 	if not "vida" in sin_fx: vida.paso(dt, coche, pito)
 	if sorpresa.M: sorpresa.paso(dt, pito)
@@ -844,6 +871,8 @@ func _process(dt: float) -> void:
 	_camara(dt)
 	son.paso(dt, coche, vista == 2, clima.lluvia_k())
 	asfalto.mat.set_shader_parameter("lluvia", clima.lluvia_k())
+	for w in aguas: w.set_shader_parameter("lluvia", clima.lluvia_k())
+	for h in hojas: h.set_shader_parameter("viento", 1.0 + clima.lluvia_k() * 1.5)
 	_tablero()
 	# Neblina de montaña: entre más alto, más espesa y más blanca (nube de páramo arriba de 600 m).
 	var alt = clamp((cam.global_position.y - 150.0) / 750.0, 0.0, 1.0)
@@ -915,6 +944,15 @@ func _process(dt: float) -> void:
 			cam.global_position = c + Vector3(5.5, 2.6, 5.5); cam.look_at(c + Vector3(0, 1, 0))
 			await RenderingServer.frame_post_draw
 			get_viewport().get_texture().get_image().save_jpg("%s/otro.jpg" % salida, 0.9)
+	if t > 8.0 and not foto_via:
+		# la carretera de cerca, delante del carro y sin él: para juzgar huellas, barro, líneas y charcos
+		foto_via = true
+		var r = coche.rumbo(); var fw = Vector3(-sin(r), 0, -cos(r))
+		var a = coche.p + fw * 5.0; var b = coche.p + fw * 22.0
+		cam.global_position = Vector3(a.x, max(altura(a.x, a.z), -1e3) + 1.7, a.z)
+		cam.look_at(Vector3(b.x, altura(b.x, b.z), b.z))
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_jpg("%s/via.jpg" % salida, 0.9)
 	if fotos.size() and t > fotos[0]:
 		fotos.pop_front(); get_viewport().get_texture().get_image().save_jpg("%s/mapa_%d.jpg" % [salida, int(t)], 0.9)
 	if t > dur:

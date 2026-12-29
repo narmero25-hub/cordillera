@@ -4,6 +4,8 @@ uniform sampler2D alto : filter_nearest;
 uniform sampler2D dvia : filter_linear;
 uniform float lluvia = 0.0;
 uniform bool dv8 = false;
+// 0 Mundo abierto, 1 Trocha cafetera, 2 Páramo, 3 Desierto rojo, 4 Pavimentada
+uniform int ruta = 0;
 uniform sampler2D ruido : filter_linear_mipmap, repeat_enable;
 uniform float R; uniform float P; uniform int n;
 uniform sampler2D pasto_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -57,11 +59,35 @@ void fragment() {
 	wb = clamp(wb, 0.0, 1.0) * (1.0 - wk * 0.7);
 	float hp = dot(c, vec3(0.33));
 	wb = smoothstep(0.0, 0.25, wb * 1.25 - hp * 0.35);
-	c = mix(c, sam(barro_c, uv, k).rgb * 0.85, wb); nn = mix(nn, sam(barro_n, uv, k).rgb, wb); ro = mix(ro, 0.45, wb);
-	c = mix(c, sam(trocha_c, uv * 0.8, k).rgb, wr); nn = mix(nn, sam(trocha_n, uv * 0.8, k).rgb, wr); ro = mix(ro, 0.62, wr);
-	// charcos: el barro más hondo brilla mojado y oscuro
-	float charco = smoothstep(0.82, 0.95, wb * (0.45 + r2 * 0.6) + lluvia * 0.3) * (1.0 - wk) * (1.0 - smoothstep(1.0, 4.0, dv));
-	c *= 1.0 - charco * 0.35; ro = mix(ro, 0.12, charco);
+	// Tono de cada ruta: tierra roja de café, turba oscura de páramo, arena roja seca del desierto.
+	vec3 tinte = ruta == 1 ? vec3(1.08, 0.86, 0.74) : ruta == 2 ? vec3(0.62, 0.52, 0.42) : ruta == 3 ? vec3(1.22, 0.86, 0.62) : vec3(1.0);
+	float seco = ruta == 3 ? 1.0 : 0.0;
+	// barro: sólo a la orilla y en hondonadas, no en todo el campo (y nada en el desierto)
+	wb *= mix(0.75, 0.15, seco) * (1.0 - smoothstep(5.0, 16.0, dv) * 0.8);
+	c = mix(c, sam(barro_c, uv, k).rgb * 0.85 * mix(vec3(1.0), tinte, 0.5), wb); nn = mix(nn, sam(barro_n, uv, k).rgb, wb); ro = mix(ro, 0.45, wb);
+	// La trocha: lat = metros desde el centro (la vía de tierra mide 5 m). Dos huellas de llanta, lomo con
+	// matas en el medio, orillas de cascajo suelto y un borde irregular contra el pasto.
+	float lat = max(dv + 2.5, 0.0);
+	float borde = 1.0 - smoothstep(2.2 + (r2 - 0.5) * 0.9, 3.1 + (r1 - 0.5) * 1.2, lat);
+	vec3 tierra = sam(trocha_c, uv * 0.8, k).rgb * tinte;
+	vec3 tn = sam(trocha_n, uv * 0.8, k).rgb;
+	float huella = exp(-pow((lat - 0.95) / 0.34, 2.0)) * (0.8 + r2 * 0.4);
+	float lomo = (1.0 - smoothstep(0.18, 0.5, lat)) * (ruta == 3 ? 0.0 : 1.0) * smoothstep(0.35, 0.6, r2 + texture(ruido, wp.xz / 2.3).g * 0.5);
+	float cascajo = smoothstep(1.7, 2.4, lat) * borde;
+	vec3 piedritas = mix(tierra, vec3(dot(tierra, vec3(0.33))) * vec3(1.05, 1.0, 0.95) * 1.25, 0.55);
+	tierra = mix(tierra, piedritas, cascajo * smoothstep(0.4, 0.6, texture(ruido, wp.xz / 0.9).r));
+	tierra *= 1.0 - 0.38 * huella;   // la huella está apisonada y más oscura
+	float rot = mix(0.88, 0.94, seco);
+	rot = mix(rot, mix(0.78, 0.9, seco), huella);
+	c = mix(c, tierra, wr * borde); nn = mix(nn, mix(tn, vec3(0.5, 0.5, 1.0), huella * 0.6), wr * borde); ro = mix(ro, rot, wr * borde);
+	// matas del lomo del medio
+	c = mix(c, sam(pasto_c, uv * 1.3, k).rgb * 0.9, lomo * wr); nn = mix(nn, sam(pasto_n, uv * 1.3, k).rgb, lomo * wr);
+	// charcos: en las huellas y las hondonadas; crecen con la lluvia; en el desierto casi nunca
+	float agua = huella * wr * 0.55 + wb * 0.5;
+	float charco = smoothstep(0.86, 0.96, agua * (0.5 + r2 * 0.6) + lluvia * 0.35 - seco * 0.5) * (1.0 - wk) * (1.0 - smoothstep(1.0, 4.0, dv));
+	c *= 1.0 - charco * 0.45; ro = mix(ro, 0.05, charco);
+	// la lluvia moja todo un poco
+	c *= 1.0 - lluvia * 0.25 * (1.0 - seco * 0.5); ro = mix(ro, ro * 0.55, lluvia);
 	float lum = dot(c, vec3(0.3, 0.59, 0.11));
 	ALBEDO = c * (0.85 + r2 * 0.3);
 	NORMAL_MAP = mix(nn, vec3(0.5, 0.5, 1.0), charco * 0.8); NORMAL_MAP_DEPTH = 2.2; ROUGHNESS = ro;
