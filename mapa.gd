@@ -123,7 +123,8 @@ func _entorno() -> void:
 func textura(nombre: String) -> Texture2D:
 	if texs.has(nombre): return texs[nombre]
 	var r: Texture2D = null
-	for c in ["res://tex/juego/%s.jpg" % nombre, "res://tex/juego/%s.png" % nombre, BASE + "img/%s.png" % nombre]:
+	# Primero las texturas nuevas de Poly Haven (bajar_texturas.command las pone en tex/ph/); si no están, las de siempre.
+	for c in ["res://tex/ph/%s.jpg" % nombre, "res://tex/juego/%s.jpg" % nombre, "res://tex/juego/%s.png" % nombre, BASE + "img/%s.png" % nombre]:
 		if ResourceLoader.exists(c):
 			r = load(c)
 			# Las imágenes pintadas por el juego (letreros, avisos) vienen de cabeza: se enderezan.
@@ -167,6 +168,9 @@ func material(i: int) -> Material:
 		if tx: m.albedo_texture = tx; m.albedo_color = m.albedo_color * 1.7
 		var tn = textura(String(d.piel) + "-n")
 		if tn: m.normal_enabled = true; m.normal_texture = tn; m.normal_scale = 1.7
+		# rugosidad por zonas (texturas 2K de Poly Haven): lo gastado brilla distinto que lo nuevo
+		var trg = textura(String(d.piel) + "-r")
+		if trg: m.roughness_texture = trg; m.roughness = clamp(float(d.ro) + 0.25, 0.6, 1.0)
 		var esc = 1.0
 		var pm = false
 		if d.pp != null: esc = float(d.pp.esc); pm = bool(d.pp.pm)
@@ -613,10 +617,21 @@ var vis_k = 1.0
 # Ajuste automático: si el juego no llega a 60 fps, baja de a 10 % (hasta 50 %) las sombras y un poco la distancia;
 # si va sobrado un buen rato, lo vuelve a subir. Así no hay que bajar la calidad a mano.
 var auto_k = 1.0
-# Distancia a la que aparece cada cosa y si da sombra. Lo pequeño aparece desde 220 m para que no "brote" al llegar.
+var auto_res = 1.0
+# En pantallas Retina el juego dibujaría más de 5 millones de puntos: se arranca por debajo y FSR completa.
+func res_max() -> float:
+	var px = get_viewport().get_visible_rect().size
+	var tope = [1.0, 0.85, 0.7][calidad]
+	if px.x * px.y > 2.2e6: tope = min(tope, sqrt(2.2e6 / (px.x * px.y)))
+	return tope
+func _pon_res() -> void:
+	var vp = get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if auto_res < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = auto_res
+# Distancia a la que aparece cada cosa y si da sombra. Lo pequeño aparece desde 160 m.
 # Cuando faltan fps se recortan primero las sombras (más cosas sin sombra y sombra más corta) y la distancia casi nada.
 func _ajusta_gi(gi: GeometryInstance3D, tam: float) -> void:
-	gi.visibility_range_end = clamp(tam * 70.0, 220.0, 1800.0) * vis_k * max(0.85, auto_k)
+	gi.visibility_range_end = clamp(tam * 70.0, 160.0, 1800.0) * vis_k * max(0.8, auto_k)
 	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tam < sombra_min / auto_k else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 var auto_t = 0.0
 var auto_n = 0
@@ -627,11 +642,19 @@ func _auto_distancia(dt: float) -> void:
 	if auto_t < 2.0: return
 	var fps = auto_n / auto_t
 	auto_t = 0.0; auto_n = 0
-	var k = auto_k
-	if fps < 57.5: k = max(0.5, auto_k * 0.9); auto_bien = 0.0
+	# Primero la resolución (FSR la reescala nítida), después sombras y distancia.
+	var vp = get_viewport()
+	if fps < 57.5:
+		auto_bien = 0.0
+		if auto_res > 0.5:
+			auto_res = max(0.5, auto_res - (0.15 if fps < 40.0 else 0.06)); _pon_res(); return
 	elif fps > 59.5:
 		auto_bien += 2.0
-		if auto_bien >= 20.0: k = min(1.0, auto_k * 1.05); auto_bien = 0.0
+		if auto_bien >= 16.0 and auto_k >= 0.999 and auto_res < res_max():
+			auto_res = min(res_max(), auto_res + 0.05); _pon_res(); auto_bien = 0.0; return
+	var k = auto_k
+	if fps < 57.5: k = max(0.5, auto_k * 0.9); auto_bien = 0.0
+	elif fps > 59.5 and auto_bien >= 20.0: k = min(1.0, auto_k * 1.05); auto_bien = 0.0
 	if abs(k - auto_k) > 0.001:
 		auto_k = k
 		for c in cosas:
@@ -649,8 +672,7 @@ func pon_calidad(n: int) -> void:
 	sol_luz.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if n == 0 else DirectionalLight3D.SHADOW_ORTHOGONAL
 	vis_k = [1.0, 0.7, 0.5][n]
 	sombra_min = [4.0, 8.0, 1e9][n]
-	get_viewport().scaling_3d_scale = [1.0, 0.85, 0.7][n]
-	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if n == 0 else Viewport.SCALING_3D_MODE_FSR
+	auto_res = res_max(); _pon_res()
 	env.ssao_enabled = n == 0 and not ("ssao" in sin_fx)
 	for k in cosas:
 		for gi in cosas[k].get_children():
@@ -669,6 +691,58 @@ var grabador: AudioEffectRecord
 var carro_id = "arriero"
 var modelos_pre = {}
 const Bajos = preload("res://bajos.gd")
+# ---------- texturas de los carros ----------
+# Cambia los materiales de un solo color del modelo por superficie.gdshader, con textura según lo que es cada pieza.
+# Se guarda un material nuevo por cada material del modelo, así el tráfico comparte los del carro igual.
+const VIEJOS = ["arriero", "yipao", "chiva", "mula", "volqueta", "toro", "lonero", "camioneta"]
+var sombra_carro: Shader
+var vestidos := {}
+func _det(nombre: String) -> Array:
+	return [textura(nombre), textura(nombre + "-n")]
+func viste_carro(nodo: Node, id: String) -> void:
+	if sombra_carro == null: sombra_carro = load("res://superficie.gdshader")
+	var viejo = 0.55 if id in VIEJOS else 0.0
+	for mi in nodo.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null: continue
+		for i in mi.mesh.get_surface_count():
+			var m = mi.get_active_material(i)
+			if not (m is StandardMaterial3D): continue
+			if m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or m.albedo_color.a < 0.99 or m.emission_enabled: continue
+			var clave = [m.get_instance_id(), viejo]
+			if not vestidos.has(clave): vestidos[clave] = _nuevo_vestido(m, viejo)
+			mi.set_surface_override_material(i, vestidos[clave])
+func _nuevo_vestido(m: StandardMaterial3D, viejo: float) -> ShaderMaterial:
+	var s = ShaderMaterial.new(); s.shader = sombra_carro
+	var c = m.albedo_color
+	var lum = c.r * 0.3 + c.g * 0.59 + c.b * 0.11
+	var tipo = 0; var det = "pan"; var esc = 1.5; var k = 0.5
+	if m.metallic >= 0.85 and m.roughness <= 0.25: tipo = 2; det = "alu"; esc = 2.0
+	elif m.metallic >= 0.45: tipo = 1; det = "alu"; esc = 1.6; k = 0.55
+	elif lum < 0.07 and m.roughness >= 0.45: tipo = 3; det = "gom"; esc = 3.0; k = 0.6
+	elif m.roughness >= 0.8: tipo = 4; det = "cue"; esc = 2.2; k = 0.5
+	var d = _det(det)
+	s.set_shader_parameter("color", c); s.set_shader_parameter("metal", m.metallic); s.set_shader_parameter("rugoso", m.roughness)
+	s.set_shader_parameter("tipo", tipo); s.set_shader_parameter("det_c", d[0]); s.set_shader_parameter("det_n", d[1])
+	s.set_shader_parameter("det_esc", esc); s.set_shader_parameter("det_k", k)
+	s.set_shader_parameter("uso", textura("a-uso")); s.set_shader_parameter("oxido", textura("oxi")); s.set_shader_parameter("viejo", viejo)
+	s.set_shader_parameter("tierra_c", textura("tie")); s.set_shader_parameter("tierra_n", textura("tie-n"))
+	if m.albedo_texture: s.set_shader_parameter("tex", m.albedo_texture); s.set_shader_parameter("usa_tex", true)
+	return s
+# El barro del carro propio: sube al andar por tierra o barro y se va lavando despacio en el asfalto o con lluvia.
+var barro_carro = 0.25
+var barro_t = 0.0
+func _barro_carro(dt: float) -> void:
+	if modelo == null or coche == null: return
+	var tierra = 0
+	for r in coche.R:
+		if r.toca and r.piso.tipo != "asfalto": tierra += 1
+	var v = abs(coche.velocidad())
+	if tierra > 0: barro_carro = min(1.0, barro_carro + dt * min(v, 20.0) * 0.0015 * tierra * (3.0 if coche.lodo > 0.3 else 1.0))
+	else: barro_carro = max(0.15, barro_carro - dt * (0.002 + clima.lluvia_k() * 0.02))
+	barro_t += dt
+	if barro_t < 0.5: return
+	barro_t = 0.0
+	for mi in modelo.find_children("*", "MeshInstance3D", true, false): mi.set_instance_shader_parameter("barro", barro_carro)
 var bajos: Node3D
 var vista = 0
 var rumboCam = 0.0
@@ -697,6 +771,7 @@ func pon_carro(id: String) -> void:
 	var ps: PackedScene = modelos_pre[id] if modelos_pre.has(id) else (ResourceLoader.load_threaded_get(ruta) if ResourceLoader.load_threaded_get_status(ruta) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else load(ruta))
 	modelo = ps.instantiate()
 	for l in modelo.find_children("*", "Light3D", true, false): l.free()
+	viste_carro(modelo, id)
 	add_child(modelo)
 	ruedas = []
 	for i in 4:
@@ -936,12 +1011,13 @@ func _sigue_carga() -> void:
 
 func _process(dt: float) -> void:
 	var tp0 = Time.get_ticks_usec()
+	_barro_carro(dt)
 	_auto_distancia(dt)
 	if lbl_fps and lbl_fps.visible:
 		# Contador (tecla F): cuadros por segundo, el peor cuadro del último medio segundo y cuántos dibujos hace la tarjeta.
 		fps_peor = max(fps_peor, dt); fps_t += dt
 		if fps_t > 0.5:
-			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s | ajuste %d%%" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad], int(auto_k * 100.0)]
+			lbl_fps.text = "%d fps | peor %.0f ms | %d dibujos | calidad %s | resolución %d%% | sombras %d%% | video %d MB" % [Engine.get_frames_per_second(), fps_peor * 1000.0, RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), ["alta", "media", "baja"][calidad], int(auto_res * 100.0), int(auto_k * 100.0), RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576]
 			fps_t = 0.0; fps_peor = 0.0
 	_sigue_carga()
 	_pide_alrededor()

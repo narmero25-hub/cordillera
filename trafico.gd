@@ -65,6 +65,7 @@ func _modelo(id: String) -> Node3D:
 		if ResourceLoader.load_threaded_get_status("res://carros/%s.glb" % id) != ResourceLoader.THREAD_LOAD_LOADED: return null
 		modelos[id] = ResourceLoader.load_threaded_get("res://carros/%s.glb" % id)
 	var m: Node3D = modelos[id].instantiate()
+	M.viste_carro(m, id)
 	for l in m.find_children("*", "Light3D", true, false): l.free()
 	return m
 
