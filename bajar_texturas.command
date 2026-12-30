@@ -1,9 +1,9 @@
 #!/bin/zsh
 # Baja las texturas nuevas de Poly Haven (gratis, CC0) a tex/ph/: color, relieve y rugosidad de cada material.
-# Por defecto en 1K (liviano, bueno para 60 fps). Para más detalle: ./bajar_texturas.command 2k
+# Por defecto en 2K. Más liviano: ./bajar_texturas.command 1k   Más detalle: ./bajar_texturas.command 4k
 # Si una ya está bajada, no la vuelve a bajar. Después abre Jugar.command (la primera vez las importa).
 cd "$(dirname "$0")" || exit 1
-RES=${1:-1k}
+RES=${1:-2k}
 mkdir -p tex/ph
 echo "Bajando texturas en $RES a tex/ph/ …"
 ok=0; mal=0

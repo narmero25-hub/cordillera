@@ -10,9 +10,10 @@ var mat: ShaderMaterial
 
 func arma(M: Node, tipos: PackedByteArray) -> void:
 	mat = ShaderMaterial.new(); mat.shader = load("res://asfalto.gdshader")
+	# M.textura busca primero las de Poly Haven (tex/ph/) y si no están usa las de siempre
 	for q in ["lis", "agr", "rem"]:
-		mat.set_shader_parameter(q + "_c", load("res://tex/juego/via-%s.jpg" % q))
-	mat.set_shader_parameter("lis_n", load("res://tex/juego/via-lis-n.jpg")); mat.set_shader_parameter("agr_n", load("res://tex/juego/via-agr-n.jpg"))
+		mat.set_shader_parameter(q + "_c", M.textura("via-" + q))
+	mat.set_shader_parameter("lis_n", M.textura("via-lis-n")); mat.set_shader_parameter("agr_n", M.textura("via-agr-n"))
 	mat.set_shader_parameter("ruido", M.ruido)
 	var via: PackedFloat32Array = M.via
 	var n: int = M.nvia
