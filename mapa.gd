@@ -197,6 +197,11 @@ func material(i: int) -> Material:
 			if tn: h.set_shader_parameter("tex_n", tn); h.set_shader_parameter("con_n", true)
 		mats[i] = h; hojas.append(h)
 		return h
+	# Piezas del mapa de un solo color (sin textura): se visten con superficie.gdshader para que no se vean lisas.
+	if d.piel == null and d.map == null and not d.sh and not d.ds and float(d.at) <= 0.0 and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED and not m.emission_enabled and float(d.get("tm", 0.0)) <= 0.0:
+		var v = _nuevo_vestido(m, 0.0, true)
+		mats[i] = v
+		return v
 	if d.sh:
 		# agua: sombreado propio con olas, hondura y espuma (agua.gdshader)
 		var w = ShaderMaterial.new(); w.shader = load("res://agua.gdshader")
@@ -237,8 +242,18 @@ func vestida(gi: int, ci: int, espejo: bool = false) -> Array:
 
 # Las piezas reflejadas (escala negativa) se ven por dentro en Godot: su material dibuja la otra cara.
 var volteados = {}
+var sombra_espejo: Shader
 func _volteado(m: Material, espejo: bool) -> Material:
-	if not espejo or not (m is BaseMaterial3D) or m.cull_mode == BaseMaterial3D.CULL_DISABLED: return m
+	if not espejo: return m
+	if m is ShaderMaterial and m.shader == sombra_carro:
+		# superficie.gdshader con las caras al revés para las piezas reflejadas
+		if volteados.has(m): return volteados[m]
+		if sombra_espejo == null:
+			sombra_espejo = Shader.new(); sombra_espejo.code = sombra_carro.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_front;")
+		var e: ShaderMaterial = m.duplicate(); e.shader = sombra_espejo
+		volteados[m] = e
+		return e
+	if not (m is BaseMaterial3D) or m.cull_mode == BaseMaterial3D.CULL_DISABLED: return m
 	if volteados.has(m): return volteados[m]
 	var c: BaseMaterial3D = m.duplicate(); c.cull_mode = BaseMaterial3D.CULL_FRONT
 	volteados[m] = c
@@ -711,7 +726,8 @@ func viste_carro(nodo: Node, id: String) -> void:
 			var clave = [m.get_instance_id(), viejo]
 			if not vestidos.has(clave): vestidos[clave] = _nuevo_vestido(m, viejo)
 			mi.set_surface_override_material(i, vestidos[clave])
-func _nuevo_vestido(m: StandardMaterial3D, viejo: float) -> ShaderMaterial:
+func _nuevo_vestido(m: StandardMaterial3D, viejo: float, mundo := false) -> ShaderMaterial:
+	if sombra_carro == null: sombra_carro = load("res://superficie.gdshader")
 	var s = ShaderMaterial.new(); s.shader = sombra_carro
 	var c = m.albedo_color
 	var lum = c.r * 0.3 + c.g * 0.59 + c.b * 0.11
@@ -720,6 +736,11 @@ func _nuevo_vestido(m: StandardMaterial3D, viejo: float) -> ShaderMaterial:
 	elif m.metallic >= 0.45: tipo = 1; det = "alu"; esc = 1.6; k = 0.55
 	elif lum < 0.07 and m.roughness >= 0.45: tipo = 3; det = "gom"; esc = 3.0; k = 0.6
 	elif m.roughness >= 0.8: tipo = 4; det = "cue"; esc = 2.2; k = 0.5
+	if mundo and tipo == 4:
+		# paredes, postes y piezas del mapa: concreto o pañete con relieve, no cuero
+		det = "par" if lum > 0.35 else "hum"; esc = 0.8; k = 0.7
+	elif mundo and tipo == 0:
+		det = "pan"; esc = 1.0; k = 0.6
 	var d = _det(det)
 	s.set_shader_parameter("color", c); s.set_shader_parameter("metal", m.metallic); s.set_shader_parameter("rugoso", m.roughness)
 	s.set_shader_parameter("tipo", tipo); s.set_shader_parameter("det_c", d[0]); s.set_shader_parameter("det_n", d[1])
@@ -727,6 +748,7 @@ func _nuevo_vestido(m: StandardMaterial3D, viejo: float) -> ShaderMaterial:
 	s.set_shader_parameter("uso", textura("a-uso")); s.set_shader_parameter("oxido", textura("oxi")); s.set_shader_parameter("viejo", viejo)
 	s.set_shader_parameter("tierra_c", textura("tie")); s.set_shader_parameter("tierra_n", textura("tie-n"))
 	if m.albedo_texture: s.set_shader_parameter("tex", m.albedo_texture); s.set_shader_parameter("usa_tex", true)
+	if mundo: s.set_shader_parameter("usa_vc", true); s.set_shader_parameter("sucio", 0.35)
 	return s
 # El barro del carro propio: sube al andar por tierra o barro y se va lavando despacio en el asfalto o con lluvia.
 var barro_carro = 0.25

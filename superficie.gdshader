@@ -15,19 +15,21 @@ uniform float det_esc = 1.5;   // repeticiones por metro
 uniform float det_k = 0.5;     // cuánto se nota
 uniform sampler2D uso : filter_linear_mipmap, repeat_enable;
 uniform sampler2D oxido : source_color, filter_linear_mipmap, repeat_enable;
-uniform float viejo = 0.0;     // óxido en el metal y la pintura (carros de trabajo)
+uniform float viejo = 0.0;
+uniform bool usa_vc = false;  // color por vértice (piezas del mapa)
+uniform float sucio = 1.0;     // cuánto barro abajo (el mundo se ensucia menos que el carro)     // óxido en el metal y la pintura (carros de trabajo)
 uniform sampler2D tierra_c : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tierra_n : hint_normal, filter_linear_mipmap, repeat_enable;
 instance uniform float barro = 0.25;
-varying vec3 lp; varying vec3 ln;
-void vertex() { lp = VERTEX; ln = NORMAL; }
+varying vec3 lp; varying vec3 ln; varying vec3 vc;
+void vertex() { lp = VERTEX; ln = NORMAL; vc = usa_vc ? COLOR.rgb : vec3(1.0); }
 vec3 pesos(vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); return w / (w.x + w.y + w.z); }
 vec4 tri(sampler2D t, vec3 p, vec3 w) { return texture(t, p.zy) * w.x + texture(t, p.xz) * w.y + texture(t, p.xy) * w.z; }
 void fragment() {
 	vec3 w = pesos(ln);
 	vec3 p = lp * det_esc;
 	vec4 base = color * (usa_tex ? texture(tex, UV) : vec4(1.0));
-	vec3 c = base.rgb;
+	vec3 c = base.rgb * vc;
 	float ro = rugoso; float me = metal;
 	vec3 dc = tri(det_c, p, w).rgb; vec3 dn = tri(det_n, p, w).rgb;
 	float u = tri(uso, lp * 0.6, w).r;        // manchas de uso, grandes
@@ -39,7 +41,7 @@ void fragment() {
 		nm = mix(nm, dn, det_k * 0.25);
 		c *= mix(1.0, 0.86, mugre * 0.6);
 		ro = clamp(rugoso + mugre * 0.25 + (u2 - 0.15) * 0.1, 0.05, 1.0);
-		CLEARCOAT = 1.0 - mugre * 0.6; CLEARCOAT_ROUGHNESS = 0.08 + mugre * 0.4;
+		CLEARCOAT = (1.0 - mugre * 0.6) * (1.0 - smoothstep(0.35, 0.7, rugoso)); CLEARCOAT_ROUGHNESS = 0.08 + mugre * 0.4;
 	} else if (tipo == 1) {
 		c *= mix(vec3(1.0), dc * 1.25, det_k);
 		nm = mix(nm, dn, det_k * 0.6);
@@ -64,12 +66,15 @@ void fragment() {
 	}
 	// mugre en uniones y barro abajo (sube con "barro"); lo de arriba se ensucia poco
 	float abajo = 1.0 - smoothstep(0.15, 0.35 + barro * 1.1, lp.y + (u2 - 0.2) * 0.25);
-	float lodo = clamp(abajo * (0.25 + barro * 1.2) * (0.6 + u * 1.2), 0.0, 1.0) * (tipo == 2 ? 0.6 : 1.0);
-	vec3 tc = tri(tierra_c, lp * 1.1, w).rgb * 0.75;
-	c = mix(c, tc, lodo);
-	nm = mix(nm, tri(tierra_n, lp * 1.1, w).rgb, lodo * 0.8);
-	ro = mix(ro, 0.92, lodo); me = mix(me, 0.0, lodo);
-	CLEARCOAT *= 1.0 - lodo;
+	float lodo = clamp(abajo * (0.25 + barro * 1.2) * (0.6 + u * 1.2), 0.0, 1.0) * (tipo == 2 ? 0.6 : 1.0) * sucio;
+	// la textura del barro solo se lee donde hay barro (ahorra 6 lecturas en el resto)
+	if (lodo > 0.01) {
+		vec3 tc = tri(tierra_c, lp * 1.1, w).rgb * 0.75;
+		c = mix(c, tc, lodo);
+		nm = mix(nm, tri(tierra_n, lp * 1.1, w).rgb, lodo * 0.8);
+		ro = mix(ro, 0.92, lodo); me = mix(me, 0.0, lodo);
+		CLEARCOAT *= 1.0 - lodo;
+	}
 	ALBEDO = c; METALLIC = me; ROUGHNESS = ro;
 	NORMAL_MAP = nm; NORMAL_MAP_DEPTH = 1.0;
 	SPECULAR = 0.5;
