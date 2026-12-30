@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://cp6v1in58sjhl"
+path="res://.godot/imported/namaqualand_boulder_05.obj-03d9346cfaf2915be75c0367eb8bc30f.mesh"
+
+[deps]
+
+files=["res://.godot/imported/namaqualand_boulder_05.obj-03d9346cfaf2915be75c0367eb8bc30f.mesh"]
+
+source_file="res://modelos/rocas/namaqualand_boulder_05/namaqualand_boulder_05.obj"
+dest_files=["res://.godot/imported/namaqualand_boulder_05.obj-03d9346cfaf2915be75c0367eb8bc30f.mesh", "res://.godot/imported/namaqualand_boulder_05.obj-03d9346cfaf2915be75c0367eb8bc30f.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

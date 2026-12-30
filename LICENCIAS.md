@@ -62,3 +62,7 @@ Desde el 29 de diciembre de 2026, el juego usa también estas texturas, que `baj
 - `via-sec`: [mud_cracked_dry_03](https://polyhaven.com/a/mud_cracked_dry_03)
 - `vie`: [cracked_concrete_wall](https://polyhaven.com/a/cracked_concrete_wall)
 - `zin`: [corrugated_iron](https://polyhaven.com/a/corrugated_iron)
+
+## Rocas escaneadas de Poly Haven (CC0)
+
+En `modelos/rocas/`, simplificadas a unos 2000 triángulos con sus texturas 2K: [rock_09](https://polyhaven.com/a/rock_09), [rock_face_01](https://polyhaven.com/a/rock_face_01), [rock_face_02](https://polyhaven.com/a/rock_face_02), [namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04), [namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05).

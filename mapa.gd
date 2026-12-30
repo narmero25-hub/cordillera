@@ -104,7 +104,8 @@ func _entorno() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX; env.tonemap_exposure = 1.15
 	env.ssao_enabled = true; env.ssil_enabled = false; env.glow_enabled = true
-	env.fog_enabled = true; env.fog_mode = Environment.FOG_MODE_EXPONENTIAL; env.fog_density = 0.00022
+	# Neblina a lo lejos: tapa lo que no se dibuja (las cosas llegan hasta 1200 m y la cámara hasta 2600 m)
+	env.fog_enabled = true; env.fog_mode = Environment.FOG_MODE_EXPONENTIAL; env.fog_density = 0.0009
 	env.fog_light_color = Color(0.66, 0.74, 0.84); env.fog_aerial_perspective = 0.7; env.fog_sky_affect = 0.25
 	env.volumetric_fog_enabled = false; env.volumetric_fog_density = 0.0015; env.volumetric_fog_length = 120.0
 	if "ssil" in sin_fx: env.ssil_enabled = false
@@ -117,7 +118,7 @@ func _entorno() -> void:
 			get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2; get_viewport().scaling_3d_scale = float(a.substr(9)); get_viewport().use_taa = false
 	if "sombra" in sin_fx: sol.shadow_enabled = false
 	var we = WorldEnvironment.new(); we.environment = env; add_child(we)
-	cam = Camera3D.new(); cam.fov = 66.0; cam.far = 4000.0; add_child(cam)
+	cam = Camera3D.new(); cam.fov = 66.0; cam.far = 2600.0; add_child(cam)
 
 # ---------- materiales y formas ----------
 func textura(nombre: String) -> Texture2D:
@@ -232,6 +233,12 @@ func vestida(gi: int, ci: int, espejo: bool = false) -> Array:
 		# La calzada vieja (asfalto pintado por el juego viejo) la reemplaza asfalto.gd.
 		# La marca "ca" del horneado no es fiable (en Desierto marcó todo); la calzada es siempre el material 0.
 		if ms.all(func(q): return int(q) == 0): combos[k] = r; return r
+		# Rocas: se cambian por rocas escaneadas de Poly Haven del mismo tamaño (r[2] encaja la roca en la caja de la vieja).
+		if ms.all(func(q): return MAP.mats[int(q)].get("piel") in ["roc", "pen"]):
+			var roca = _roca_escaneada(gi)
+			if roca != null:
+				combos[k] = [roca[0], null, _encaja(mesh.get_aabb(), roca[0].get_aabb(), roca[1])]
+				return combos[k]
 		if mesh.get_surface_count() <= 1 or ms.size() <= 1: r = [mesh, _volteado(material(int(ms[0])), espejo)]
 		else:
 			var copia: Mesh = mesh.duplicate()
@@ -240,6 +247,33 @@ func vestida(gi: int, ci: int, espejo: bool = false) -> Array:
 	combos[k] = r
 	return r
 
+const ROCAS = ["rock_09", "rock_face_01", "rock_face_02", "namaqualand_boulder_04", "namaqualand_boulder_05"]
+var rocas_cargadas := {}
+func _roca_escaneada(gi: int):
+	var id = ROCAS[(gi * 7919) % ROCAS.size()]
+	if rocas_cargadas.has(id): return rocas_cargadas[id]
+	# Rocas escaneadas de Poly Haven, simplificadas a unos 2000 triángulos; el detalle queda en la textura de relieve.
+	var r = null
+	var dir = "res://modelos/rocas/%s/" % id
+	var mesh = load(dir + id + ".obj")
+	if mesh:
+		var m = ORMMaterial3D.new()
+		m.albedo_texture = load(dir + "textures/%s_diff_2k.jpg" % id)
+		m.orm_texture = load(dir + "textures/%s_arm_2k.jpg" % id)
+		m.normal_enabled = true; m.normal_texture = load(dir + "textures/%s_nor_gl_2k.jpg" % id)
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		mesh = mesh.duplicate()
+		for i in mesh.get_surface_count(): mesh.surface_set_material(i, m)
+		r = [mesh, Transform3D()]
+	rocas_cargadas[id] = r
+	return r
+# Transformación que pone la roca nueva (caja b, con su transformación t) en la caja a de la roca vieja.
+func _encaja(a: AABB, b: AABB, t: Transform3D) -> Transform3D:
+	var bb = t * b
+	var s = a.size / bb.size.max(Vector3(0.001, 0.001, 0.001))
+	var u = pow(s.x * s.y * s.z, 1.0 / 3.0)
+	s = s.clamp(Vector3.ONE * u * 0.6, Vector3.ONE * u * 1.6)
+	return Transform3D(Basis.from_scale(s), a.get_center()) * Transform3D(Basis(), -bb.get_center()) * t
 # Las piezas reflejadas (escala negativa) se ven por dentro en Godot: su material dibuja la otra cara.
 var volteados = {}
 var sombra_espejo: Shader
@@ -395,6 +429,15 @@ func _lee(k: Vector2i, con_suelo: bool, con_cosas: bool, lod: int) -> void:
 		r.cosas = g
 	cerrojo.lock(); listos.append(r); cerrojo.unlock()
 
+# Multiplica cada transformación del buffer (12 números + 4 de color) por f, a la derecha.
+func _aplica(buf: PackedFloat32Array, f: Transform3D) -> PackedFloat32Array:
+	var o = buf.duplicate()
+	for j in range(0, buf.size(), 16):
+		var t = Transform3D(Basis(Vector3(buf[j], buf[j + 4], buf[j + 8]), Vector3(buf[j + 1], buf[j + 5], buf[j + 9]), Vector3(buf[j + 2], buf[j + 6], buf[j + 10])), Vector3(buf[j + 3], buf[j + 7], buf[j + 11])) * f
+		o[j] = t.basis.x.x; o[j + 1] = t.basis.y.x; o[j + 2] = t.basis.z.x; o[j + 3] = t.origin.x
+		o[j + 4] = t.basis.x.y; o[j + 5] = t.basis.y.y; o[j + 6] = t.basis.z.y; o[j + 7] = t.origin.y
+		o[j + 8] = t.basis.x.z; o[j + 9] = t.basis.y.z; o[j + 10] = t.basis.z.z; o[j + 11] = t.origin.z
+	return o
 # En el cuadro: arma un pedazo ya leído.
 func _arma_uno() -> void:
 	cerrojo.lock(); var r = listos.pop_front() if listos.size() else null; cerrojo.unlock()
@@ -435,6 +478,7 @@ func _arma_uno() -> void:
 			var mesh: Mesh = v[0]
 			var tam = mesh.get_aabb().size.length()
 			var gi: GeometryInstance3D
+			if v.size() > 2: buf = _aplica(buf, v[2])
 			if buf.size() == 16:
 				var mi = MeshInstance3D.new(); mi.mesh = mesh
 				mi.transform = Transform3D(Basis(Vector3(buf[0], buf[4], buf[8]), Vector3(buf[1], buf[5], buf[9]), Vector3(buf[2], buf[6], buf[10])), Vector3(buf[3], buf[7], buf[11]))
@@ -646,7 +690,7 @@ func _pon_res() -> void:
 # Distancia a la que aparece cada cosa y si da sombra. Lo pequeño aparece desde 160 m.
 # Cuando faltan fps se recortan primero las sombras (más cosas sin sombra y sombra más corta) y la distancia casi nada.
 func _ajusta_gi(gi: GeometryInstance3D, tam: float) -> void:
-	gi.visibility_range_end = clamp(tam * 70.0, 160.0, 1800.0) * vis_k * max(0.8, auto_k)
+	gi.visibility_range_end = clamp(tam * 70.0, 160.0, 1200.0) * vis_k * max(0.8, auto_k)
 	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if tam < sombra_min / auto_k else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 var auto_t = 0.0
 var auto_n = 0
@@ -1084,7 +1128,7 @@ func _process(dt: float) -> void:
 	var alt = clamp((cam.global_position.y - 150.0) / 750.0, 0.0, 1.0)
 	niebla += (alt - niebla) * min(1.0, dt * 0.8)
 	var nb = niebla * niebla
-	env.fog_density = 0.00022 + nb * 0.0075
+	env.fog_density = 0.0009 + nb * 0.0075
 	env.fog_light_color = Color(0.66, 0.74, 0.84).lerp(Color(0.86, 0.88, 0.9), niebla)
 	env.fog_sky_affect = 0.25 + 0.7 * niebla
 	env.fog_aerial_perspective = 0.7 * (1.0 - niebla)
