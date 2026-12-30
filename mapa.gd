@@ -51,7 +51,8 @@ func _ready() -> void:
 		if a.begins_with("--sin="): sin_fx = a.substr(6).split(",")
 		if a.begins_with("--dur="): dur = float(a.substr(6))
 	var aj0 = Menu.lee()
-	if aj0.has("mapa") and FileAccess.file_exists("res://mapa/%s/mapa.json" % aj0.mapa): RUTA = aj0.mapa
+	# Un solo mapa abierto: el juego siempre arranca en Mundo abierto. Las otras rutas quedan solo para las pruebas (--mapa=).
+	RUTA = "cordillera"
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--mapa="): RUTA = a.substr(7)
 	BASE = "res://mapa/" + RUTA + "/"

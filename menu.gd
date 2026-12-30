@@ -58,8 +58,8 @@ func arma(mapa: Node) -> void:
 	var der = VBoxContainer.new(); der.add_theme_constant_override("separation", 8); cols.add_child(der)
 	caja = izq
 	b_ir = _boton("Manejar", func(): cierra(), true)
-	_seccion("Ruta y carro")
-	b_mapa = _boton("", func(): _mapa(1))
+	_seccion("Carro")
+	b_mapa = _boton("", func(): _mapa(1)); b_mapa.visible = false   # un solo mapa abierto
 	b_carro = _boton("", func(): _carro(1))
 	nota = Label.new(); nota.autowrap_mode = TextServer.AUTOWRAP_WORD; nota.custom_minimum_size = Vector2(400, 0); nota.add_theme_font_size_override("font_size", 15); nota.add_theme_color_override("font_color", Color(1, 1, 1, 0.55)); caja.add_child(nota)
 	caja = der
